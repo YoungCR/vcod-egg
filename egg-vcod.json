@@ -1,0 +1,110 @@
+{
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": "https://raw.githubusercontent.com/YoungCR/vcod-egg/main/egg-vcod.json"
+    },
+    "name": "vcod (Call of Duty 1, UO, 2 and 4)",
+    "author": "14373034+YoungCR@users.noreply.github.com",
+    "description": "vcod-server, an open-source dedicated server for Call of Duty 1.1 and 1.5, United Offensive 1.51, Call of Duty 2 1.3 and Call of Duty 4 1.7. Runs natively on x86-64 with no 32-bit libraries. Players join with the vcod client or the game's own client.",
+    "features": [],
+    "docker_images": {
+        "Debian Bookworm (x86-64)": "ghcr.io/pterodactyl/yolks:debian_bookworm"
+    },
+    "file_denylist": [],
+    "startup": "TERM=dumb exec ./vcod/start.sh",
+    "config": {
+        "files": "{}",
+        "startup": "{\"done\": \" on udp/\"}",
+        "logs": "{}",
+        "stop": "quit"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/sh\nset -eu\n\napk add --no-cache ca-certificates curl jq tar xz zstd >/dev/null\n\nfail() {\n    echo \"$1\" >&2\n    exit 1\n}\n\n[ \"$(uname -m)\" = x86_64 ] || fail \"vcod-server's Linux build runs on x86-64 nodes only.\"\n\nmkdir -p /mnt/server\ncd /mnt/server\nstage=$(mktemp -d \"$PWD/.vcod-install.XXXXXX\")\ntrap 'rm -rf \"$stage\"' EXIT\ntrap 'exit 1' HUP INT TERM\n\ngame=${VCOD_GAME:-cod}\nlgsm=https://linuxgsm.download\ncase $game in\n    cod)\n        title=\"Call of Duty 1.5\"\n        data_url=$lgsm/CallOfDuty/cod-1.5b-linux-i386-linuxgsm-20261102.tar.xz\n        data_sha=070ce9aa642d1599fb5e6f5da2198d2bef5932a24f57b8a4a0de496fa57c0bfd\n        data_size=\"1.2 GB\"\n        set -- 'main/*.pk3'\n        required=\"main/pak0.pk3\"\n        ;;\n    uo)\n        title=\"Call of Duty: United Offensive 1.51\"\n        data_url=$lgsm/CallOfDutyUnitedOffensive/coduo-1.51b-linux-i386-linuxgsm-20261102.tar.xz\n        data_sha=138e3ee38c9f5fa2d05342657a6e6df474c67885ef677eaea9422043cf5e5f24\n        data_size=\"2.1 GB\"\n        set -- 'main/*.pk3' 'uo/*.pk3'\n        required=\"main/pak0.pk3 uo/pakuo00.pk3\"\n        ;;\n    cod2)\n        title=\"Call of Duty 2 1.3\"\n        data_url=$lgsm/CallOfDuty2/cod2-1.3-linux-i386-linuxgsm-20261101.tar.xz\n        data_sha=4cebb34411f15afe70ea02b6e91b619876c8f72c3a17ba97b965859419d6fa07\n        data_size=\"3.6 GB\"\n        set -- 'main/*.iwd'\n        required=\"main/iw_00.iwd\"\n        ;;\n    cod4)\n        # LinuxGSM ships CoD4 as a CoD4x server. Only its stock 1.7 files are\n        # kept: CoD4x's own iwds and patch zone are left out.\n        title=\"Call of Duty 4 1.7\"\n        data_url=$lgsm/CallOfDuty4/cod4x-21.2-linux-i386-linuxgsm-20261102.tar.xz\n        data_sha=58b13786d2373521923f7288264edccfbf2734679a15bff0f680195f0bfad88b\n        data_size=\"3.1 GB\"\n        set -- 'main/iw_*.iwd' 'main/localized_*.iwd' 'zone/english/*.ff'\n        required=\"main/iw_00.iwd zone/english/common_mp.ff\"\n        ;;\n    *)\n        fail \"Unknown game '$game'. Use cod, uo, cod2 or cod4.\"\n        ;;\nesac\n\n# vcod: the nightly build, checked against the digest GitHub publishes.\nasset=vcod-linux-amd64.tar.zst\ncurl -fsSL -H 'Accept: application/vnd.github+json' -o \"$stage/release.json\" \\\n    https://api.github.com/repos/janost/vcod/releases/tags/nightly ||\n    fail \"Could not read vcod's nightly release from GitHub.\"\nurl=$(jq -r --arg n \"$asset\" '.assets[] | select(.name == $n) | .browser_download_url' \"$stage/release.json\")\ndigest=$(jq -r --arg n \"$asset\" '.assets[] | select(.name == $n) | .digest // empty' \"$stage/release.json\")\n[ -n \"$url\" ] || fail \"vcod's nightly release has no $asset.\"\ncase $digest in\n    sha256:*) ;;\n    *) fail \"vcod's nightly release publishes no SHA-256 digest for $asset.\" ;;\nesac\necho \"Downloading vcod nightly...\"\ncurl -fsSL -o \"$stage/$asset\" \"$url\"\n(cd \"$stage\" && printf '%s  %s\\n' \"${digest#sha256:}\" \"$asset\" | sha256sum -c -)\nmkdir \"$stage/vcod\"\ntar --zstd -xf \"$stage/$asset\" -C \"$stage/vcod\" --strip-components=1 --no-same-owner \\\n    --exclude='*/vcod'\nchmod 755 \"$stage/vcod/vcod-server\"\ncat >\"$stage/vcod/start.sh\" <<'START_SH'\n#!/bin/bash\n# Starts vcod-server from the panel's startup settings and server.cfg.\n# Written by the egg's installer; reinstalling replaces it.\nset -euo pipefail\ncd /home/container\n\ngame=${VCOD_GAME:-cod}\ncase $game in\n    cod) flags=(--game cod1 --mod-dir main --set ttycon=0) map=mp_carentan gametype=tdm ;;\n    uo) flags=(--game cod1 --mod-dir uo --set ttycon=0) map=mp_cassino gametype=tdm ;;\n    cod2) flags=(--game cod2) map=mp_toujane gametype=tdm ;;\n    cod4) flags=(--game cod4) map=mp_crash gametype=war ;;\n    *)\n        echo \"Unknown game '$game'. Use cod, uo, cod2 or cod4.\" >&2\n        exit 1\n        ;;\nesac\nmap=${START_MAP:-$map}\ngametype=${GAMETYPE:-$gametype}\n\n# vcod looks for lower-case main/; uploads from Windows installs often use Main/.\nif [[ ! -e main && -d Main ]]; then\n    ln -s Main main\nfi\n\ncase ${MASTER_LIST:-none} in\n    none) ;;\n    vcod) flags+=(--set dedicated=2) ;;\n    all)\n        case $game in\n            cod) master=codmaster.activision.com ;;\n            uo) master=coduomaster.activision.com ;;\n            cod2) master=cod2master.activision.com ;;\n            cod4) master=cod4master.activision.com ;;\n        esac\n        flags+=(--set dedicated=2 --set \"sv_master2=$master\")\n        ;;\n    *)\n        echo \"Unknown master server listing '${MASTER_LIST}'. Use none, vcod or all.\" >&2\n        exit 1\n        ;;\nesac\n\n# vcod-server cannot exec a config at startup, so each `set name value`\n# line of server.cfg becomes a --set after the map. Those are applied again\n# once the level has loaded, over what the game scripts set.\ncfg_sets=()\nif [[ -f server.cfg ]]; then\n    set_re='^[[:space:]]*(set|seta|sets|setu)[[:space:]]+([A-Za-z0-9_]+)[[:space:]]*(.*)$'\n    n=0\n    while IFS= read -r line || [[ -n $line ]]; do\n        n=$((n + 1))\n        line=${line%$'\\r'}\n        [[ $line =~ ^[[:space:]]*(//|#|$) ]] && continue\n        if [[ ! $line =~ $set_re ]]; then\n            echo \"server.cfg line $n ignored: only 'set name value' lines are read.\" >&2\n            continue\n        fi\n        name=${BASH_REMATCH[2]}\n        rest=${BASH_REMATCH[3]}\n        if [[ $rest == \\\"* ]]; then\n            rest=${rest#\\\"}\n            value=${rest%%\\\"*}\n        else\n            value=${rest%%[[:space:]]//*}\n            value=${value%\"${value##*[![:space:]]}\"}\n        fi\n        cfg_sets+=(--set \"$name=$value\")\n    done <server.cfg\nfi\n\nserver_args=(\n    \"$map\"\n    \"${flags[@]}\"\n    --game-dir /home/container\n    --port \"${SERVER_PORT:-28960}\"\n    --max-clients \"${MAX_PLAYERS:-20}\"\n    --hostname \"${SERVER_NAME:-vcod}\"\n    --gametype \"$gametype\"\n    --bots \"${BOTS:-0}\"\n    --ban-file /home/container/ban.txt\n    --nav-cache /home/container/navcache\n    \"${cfg_sets[@]}\"\n)\necho \"Starting vcod-server for $game: map $map, game type $gametype, port ${SERVER_PORT:-28960}.\"\nexec ./vcod/vcod-server \"${server_args[@]}\"\nSTART_SH\nchmod 755 \"$stage/vcod/start.sh\"\nrm -rf vcod\nmv \"$stage/vcod\" vcod\necho \"Installed $(cat vcod/VERSION 2>/dev/null || echo \"vcod nightly\").\"\n\n# Game data. vcod replaces the game's executables only; it reads the stock\n# paks of the game you own.\nmarker=.vcod-gamedata\ncase ${GAME_FILES:-download} in\n    download)\n        if [ \"$(head -n 1 \"$marker\" 2>/dev/null || true)\" = \"$data_sha\" ]; then\n            echo \"$title data from a previous install is present. Skipping the download.\"\n        else\n            echo \"Downloading and extracting $title data ($data_size)...\"\n            mkdir \"$stage/data\"\n            mkfifo \"$stage/data.fifo\"\n            sha256sum <\"$stage/data.fifo\" >\"$stage/data.sha256\" &\n            hash_pid=$!\n            curl -fsSL \"$data_url\" | tee \"$stage/data.fifo\" |\n                tar -xJ -C \"$stage/data\" --no-same-owner --no-same-permissions --wildcards \"$@\"\n            wait \"$hash_pid\"\n            [ \"$(cut -d ' ' -f 1 \"$stage/data.sha256\")\" = \"$data_sha\" ] ||\n                fail \"The game data archive failed its SHA-256 check. Nothing was installed.\"\n\n            # Remove the files the previous download installed, so data from\n            # another game is not left in main/.\n            if [ -f \"$marker\" ]; then\n                tail -n +2 \"$marker\" | while IFS= read -r file; do\n                    case $file in\n                        main/* | uo/* | zone/*) rm -f \"./$file\" ;;\n                    esac\n                done\n            fi\n            (cd \"$stage/data\" && find . -type f | sed 's#^\\./##' | sort) >\"$stage/files\"\n            while IFS= read -r file; do\n                mkdir -p \"$(dirname \"$file\")\"\n                mv -f \"$stage/data/$file\" \"$file\"\n            done <\"$stage/files\"\n            { printf '%s\\n' \"$data_sha\"; cat \"$stage/files\"; } >\"$marker\"\n            echo \"Installed $title data.\"\n        fi\n        ;;\n    manual)\n        echo \"Game data source is manual. Upload the game files from your own install.\"\n        ;;\n    *)\n        fail \"Unknown game data source '${GAME_FILES}'. Use download or manual.\"\n        ;;\nesac\n\n# server.cfg is written once and kept across reinstalls, unless it is still\n# the one an earlier install wrote: then it is rewritten for this game.\ncfg_marker=.vcod-servercfg\nif [ -e server.cfg ] && [ -f \"$cfg_marker\" ] &&\n    [ \"$(sha256sum server.cfg | cut -d ' ' -f 1)\" = \"$(cat \"$cfg_marker\")\" ]; then\n    rm -f server.cfg\nfi\nif [ ! -e server.cfg ]; then\n    # The starting map is last, so the first rotation moves to a new map.\n    case $game in\n        cod) rotation=\"map mp_harbor map mp_brecourt map mp_dawnville map mp_carentan\" ;;\n        uo) rotation=\"map mp_foy map mp_arnhem map mp_kursk map mp_cassino\" ;;\n        cod2) rotation=\"map mp_burgundy map mp_carentan map mp_dawnville map mp_toujane\" ;;\n        cod4) rotation=\"map mp_backlot map mp_strike map mp_crossfire map mp_crash\" ;;\n    esac\n    cat >\"$stage/server.cfg\" <<CFG\n// vcod-server settings for $title.\n// The game, starting map, game type, player slots, bots and server name\n// are in the panel's startup settings.\n//\n// Only 'set name \"value\"' lines are read. Each becomes a --set when the\n// server starts, so restart after editing this file.\n\n// Remote console. Leave blank to turn rcon off. CoD 1 and UO clients use\n// 'rconPassword <password>', CoD2 and CoD4 clients 'rcon login <password>'.\nset rconPassword \"\"\n\n// Password to join. Leave blank for a public server.\nset g_password \"\"\n\n// Maps played after each match, in the running game type.\nset sv_mapRotation \"$rotation\"\n\n// Keep this many players in the game, filling with bots. 0 is off.\nset vc_bot_minplayers \"0\"\nCFG\n    mv \"$stage/server.cfg\" server.cfg\n    sha256sum server.cfg | cut -d ' ' -f 1 >\"$cfg_marker\"\nfi\n\n# vcod looks for lower-case main/; uploads from Windows installs often use Main/.\nif [ ! -e main ] && [ -d Main ]; then\n    ln -s Main main\nfi\n\nmissing=\nfor file in $required; do\n    [ -e \"$file\" ] || missing=\"$missing $file\"\ndone\nif [ -n \"$missing\" ]; then\n    echo \"$title data is incomplete. Missing:$missing\" >&2\n    echo \"Upload the game's data folders (main/, and uo/ or zone/ where the game has one) before starting.\" >&2\nfi\necho \"Installation complete.\"\n",
+            "container": "alpine:3.23",
+            "entrypoint": "sh"
+        }
+    },
+    "variables": [
+        {
+            "name": "Game",
+            "description": "Which game to host: cod (Call of Duty 1.5, or 1.1 from uploaded files), uo (United Offensive), cod2 or cod4. Reinstall after changing it.",
+            "env_variable": "VCOD_GAME",
+            "default_value": "cod",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|in:cod,uo,cod2,cod4",
+            "field_type": "text"
+        },
+        {
+            "name": "Game data source",
+            "description": "download fetches the stock game data during install. manual skips it so you can upload the files from your own copy, which CoD 1.1 needs.",
+            "env_variable": "GAME_FILES",
+            "default_value": "download",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|in:download,manual",
+            "field_type": "text"
+        },
+        {
+            "name": "Starting map",
+            "description": "Map loaded at startup, such as mp_carentan. Leave blank for the game's default: mp_carentan, mp_cassino, mp_toujane or mp_crash.",
+            "env_variable": "START_MAP",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:64|regex:/^[A-Za-z0-9_]+$/",
+            "field_type": "text"
+        },
+        {
+            "name": "Game type",
+            "description": "Game type script to run, such as tdm, dm, sd or ctf. Leave blank for tdm, or war on CoD4.",
+            "env_variable": "GAMETYPE",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:32|regex:/^[A-Za-z0-9_]+$/",
+            "field_type": "text"
+        },
+        {
+            "name": "Player slots",
+            "description": "Maximum simultaneous players. Bots use slots too.",
+            "env_variable": "MAX_PLAYERS",
+            "default_value": "20",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|min:1|max:64",
+            "field_type": "text"
+        },
+        {
+            "name": "Bots",
+            "description": "Bots added at startup. 0 turns them off.",
+            "env_variable": "BOTS",
+            "default_value": "0",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|min:0|max:63",
+            "field_type": "text"
+        },
+        {
+            "name": "Server name",
+            "description": "Name shown in server browsers (sv_hostname).",
+            "env_variable": "SERVER_NAME",
+            "default_value": "vcod server",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:64",
+            "field_type": "text"
+        },
+        {
+            "name": "Master server listing",
+            "description": "none keeps the server off public lists. vcod lists it on master.cod.pm. all also lists it on Activision's master for retail clients.",
+            "env_variable": "MASTER_LIST",
+            "default_value": "none",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|in:none,vcod,all",
+            "field_type": "text"
+        }
+    ]
+}
