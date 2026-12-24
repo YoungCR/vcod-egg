@@ -39,6 +39,7 @@ vcod tells 1.1 from 1.5 by `main/pak0.pk3`, so a 1.1 upload runs a 1.1 server (p
 | Setting | Where to change it | Default |
 | --- | --- | --- |
 | Game | Panel startup settings, then reinstall | `cod` |
+| Game data source | Panel startup settings, then reinstall | `download`. Also `manual` or `shared` |
 | Starting map | Panel startup settings | `mp_carentan`, `mp_cassino`, `mp_toujane` or `mp_crash` |
 | Game type | Panel startup settings | `tdm`, or `war` on CoD4 |
 | Player slots, bots, server name | Panel startup settings | `20`, `0`, `vcod server` |
@@ -55,6 +56,37 @@ vcod-server cannot run a config file itself. The start script reads each `set na
 - `all` also sends them to Activision's master for the game, where retail clients look.
 
 The panel console is the server's console. Type commands without a password: `status`, `map_rotate`, `map mp_harbor`, `addbot 4`, `removebot all`, `kick`, `banUser`. The panel's Stop action sends `quit`. Bans are kept in `ban.txt`. The bots' navigation graphs are cached in `navcache/`, so later loads of a map start faster.
+
+### Share game data between servers
+
+Several servers can read one read-only copy of a game's data. For example, three UO servers can run Base Assault, Capture the Flag and Team Deathmatch from a single 2.1 GB copy. Each server then uses about 20 MB of its own.
+
+1. **Fill a folder on the Wings node.** Clone this repository on the node and run the fetch script with the games you need:
+
+   ```sh
+   sudo tools/fetch-shared-data.sh /srv/vcod-data uo cod4
+   ```
+
+   Each game goes in its own subfolder, such as `/srv/vcod-data/uo`. The script uses the same downloads and SHA-256 checks as the installer, and skips a game that is already present. You can also copy your own install's `main/`, `uo/` and `zone/` folders into a subfolder by hand. Name the folders in lower case.
+2. **Create a mount.** In the admin panel, open **Mounts** and create one:
+   - **Source:** `/srv/vcod-data`
+   - **Target:** `/mnt/vcod`
+   - **Read only:** on
+
+   Attach the mount to the vcod egg and to the node.
+3. **Set up each server.** Turn the mount on for the server, set **Game data source** to `shared`, and reinstall. The server reads `/mnt/vcod/<game>`. If the server downloaded its own data before, the reinstall deletes that copy.
+
+Give each server its own port, game type and rotation:
+
+| Server | Game type | Starting map | `sv_mapRotation` in its `server.cfg` |
+| --- | --- | --- | --- |
+| UO Base Assault | `bas` | `mp_foy` | `map mp_italy map mp_kursk map mp_ponyri map mp_rhinevalley map mp_foy` |
+| UO Capture the Flag | `ctf` | `mp_cassino` | `map mp_berlin map mp_arnhem map mp_kharkov map mp_sicily map mp_cassino` |
+| UO Team Deathmatch | `tdm` | `mp_cassino` | The default rotation |
+
+A UO map plays only the game types its `.arena` file lists. Base Assault runs on `mp_foy`, `mp_italy`, `mp_kursk`, `mp_ponyri` and `mp_rhinevalley`. The UO game types are `bas`, `ctf`, `dom`, `tdm`, `dm`, `sd`, `re`, `bel` and `hq`.
+
+Each server writes only to its own folder: `server.cfg`, `ban.txt`, `navcache/` and its `games_mp.log`. On CoD 1 and UO, the server looks for optional files such as UO's per-map `mp_<map>_<gametype>.cfg` only in the game data, so put them in the shared folder. To add maps or mods, add their files to the shared folder on the node, or give that server its own data.
 
 ### Reinstalling and switching games
 
@@ -73,7 +105,7 @@ These come from vcod itself:
 
 ## Runtime and sources
 
-The runtime image provides bash and glibc 2.36. vcod's Linux build needs glibc 2.35 or newer. The installer runs in Alpine. It extracts only `vcod-server`, its licence files and `vcod/start.sh` into `vcod/`, and only the data files each game needs into `main/`, `uo/` and `zone/`. Edit `src/install.sh` and `src/start.sh`, then run `tools/build-egg.py` to rebuild the egg.
+The runtime image provides bash and glibc 2.36. vcod's Linux build needs glibc 2.35 or newer. The installer runs in Alpine. It extracts only `vcod-server`, its licence files and `vcod/start.sh` into `vcod/`, and only the data files each game needs into `main/`, `uo/` and `zone/`. The download list and checksums live in `src/gamedata.sh`, which the installer and `tools/fetch-shared-data.sh` both use. Edit the files in `src/`, then run `tools/build-egg.py` to rebuild the egg.
 
 - [vcod: getting started and server usage](https://github.com/janost/vcod/blob/master/docs/getting-started.md)
 - [vcod nightly release](https://github.com/janost/vcod/releases/tag/nightly)

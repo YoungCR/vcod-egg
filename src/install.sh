@@ -16,47 +16,10 @@ stage=$(mktemp -d "$PWD/.vcod-install.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
 
+@GAMEDATA@
+
 game=${VCOD_GAME:-cod}
-lgsm=https://linuxgsm.download
-case $game in
-    cod)
-        title="Call of Duty 1.5"
-        data_url=$lgsm/CallOfDuty/cod-1.5b-linux-i386-linuxgsm-20261102.tar.xz
-        data_sha=070ce9aa642d1599fb5e6f5da2198d2bef5932a24f57b8a4a0de496fa57c0bfd
-        data_size="1.2 GB"
-        set -- 'main/*.pk3'
-        required="main/pak0.pk3"
-        ;;
-    uo)
-        title="Call of Duty: United Offensive 1.51"
-        data_url=$lgsm/CallOfDutyUnitedOffensive/coduo-1.51b-linux-i386-linuxgsm-20261102.tar.xz
-        data_sha=138e3ee38c9f5fa2d05342657a6e6df474c67885ef677eaea9422043cf5e5f24
-        data_size="2.1 GB"
-        set -- 'main/*.pk3' 'uo/*.pk3'
-        required="main/pak0.pk3 uo/pakuo00.pk3"
-        ;;
-    cod2)
-        title="Call of Duty 2 1.3"
-        data_url=$lgsm/CallOfDuty2/cod2-1.3-linux-i386-linuxgsm-20261101.tar.xz
-        data_sha=4cebb34411f15afe70ea02b6e91b619876c8f72c3a17ba97b965859419d6fa07
-        data_size="3.6 GB"
-        set -- 'main/*.iwd'
-        required="main/iw_00.iwd"
-        ;;
-    cod4)
-        # LinuxGSM ships CoD4 as a CoD4x server. Only its stock 1.7 files are
-        # kept: CoD4x's own iwds and patch zone are left out.
-        title="Call of Duty 4 1.7"
-        data_url=$lgsm/CallOfDuty4/cod4x-21.2-linux-i386-linuxgsm-20261102.tar.xz
-        data_sha=58b13786d2373521923f7288264edccfbf2734679a15bff0f680195f0bfad88b
-        data_size="3.1 GB"
-        set -- 'main/iw_*.iwd' 'main/localized_*.iwd' 'zone/english/*.ff'
-        required="main/iw_00.iwd zone/english/common_mp.ff"
-        ;;
-    *)
-        fail "Unknown game '$game'. Use cod, uo, cod2 or cod4."
-        ;;
-esac
+select_game "$game" || fail "Unknown game '$game'. Use cod, uo, cod2 or cod4."
 
 # vcod: the nightly build, checked against the digest GitHub publishes.
 asset=vcod-linux-amd64.tar.zst
@@ -87,46 +50,22 @@ echo "Installed $(cat vcod/VERSION 2>/dev/null || echo "vcod nightly")."
 
 # Game data. vcod replaces the game's executables only; it reads the stock
 # paks of the game you own.
-marker=.vcod-gamedata
 case ${GAME_FILES:-download} in
     download)
-        if [ "$(head -n 1 "$marker" 2>/dev/null || true)" = "$data_sha" ]; then
-            echo "$title data from a previous install is present. Skipping the download."
-        else
-            echo "Downloading and extracting $title data ($data_size)..."
-            mkdir "$stage/data"
-            mkfifo "$stage/data.fifo"
-            sha256sum <"$stage/data.fifo" >"$stage/data.sha256" &
-            hash_pid=$!
-            curl -fsSL "$data_url" | tee "$stage/data.fifo" |
-                tar -xJ -C "$stage/data" --no-same-owner --no-same-permissions --wildcards "$@"
-            wait "$hash_pid"
-            [ "$(cut -d ' ' -f 1 "$stage/data.sha256")" = "$data_sha" ] ||
-                fail "The game data archive failed its SHA-256 check. Nothing was installed."
-
-            # Remove the files the previous download installed, so data from
-            # another game is not left in main/.
-            if [ -f "$marker" ]; then
-                tail -n +2 "$marker" | while IFS= read -r file; do
-                    case $file in
-                        main/* | uo/* | zone/*) rm -f "./$file" ;;
-                    esac
-                done
-            fi
-            (cd "$stage/data" && find . -type f | sed 's#^\./##' | sort) >"$stage/files"
-            while IFS= read -r file; do
-                mkdir -p "$(dirname "$file")"
-                mv -f "$stage/data/$file" "$file"
-            done <"$stage/files"
-            { printf '%s\n' "$data_sha"; cat "$stage/files"; } >"$marker"
-            echo "Installed $title data."
-        fi
+        fetch_game_data . "$stage"
         ;;
     manual)
         echo "Game data source is manual. Upload the game files from your own install."
         ;;
+    shared)
+        if [ -f .vcod-gamedata ]; then
+            echo "Game data source is shared. Removing the game data an earlier install downloaded here."
+            remove_game_data .
+        fi
+        echo "Game data source is shared: the server reads ${SHARED_DATA_DIR:-/mnt/vcod}/$game at startup."
+        ;;
     *)
-        fail "Unknown game data source '${GAME_FILES}'. Use download or manual."
+        fail "Unknown game data source '${GAME_FILES}'. Use download, manual or shared."
         ;;
 esac
 
@@ -175,12 +114,11 @@ if [ ! -e main ] && [ -d Main ]; then
     ln -s Main main
 fi
 
-missing=
-for file in $required; do
-    [ -e "$file" ] || missing="$missing $file"
-done
-if [ -n "$missing" ]; then
-    echo "$title data is incomplete. Missing:$missing" >&2
-    echo "Upload the game's data folders (main/, and uo/ or zone/ where the game has one) before starting." >&2
+if [ "${GAME_FILES:-download}" != shared ]; then
+    missing=$(missing_files .)
+    if [ -n "$missing" ]; then
+        echo "$title data is incomplete. Missing:$missing" >&2
+        echo "Upload the game's data folders (main/, and uo/ or zone/ where the game has one) before starting." >&2
+    fi
 fi
 echo "Installation complete."

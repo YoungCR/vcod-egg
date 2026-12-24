@@ -18,10 +18,27 @@ esac
 map=${START_MAP:-$map}
 gametype=${GAMETYPE:-$gametype}
 
-# vcod looks for lower-case main/; uploads from Windows installs often use Main/.
-if [[ ! -e main && -d Main ]]; then
-    ln -s Main main
-fi
+# Game data: this server's own folder, or with the shared source a read-only
+# mount that several servers use. What the server writes (games_mp.log,
+# bans, the bots' nav cache) always goes to this server's own folder.
+case ${GAME_FILES:-download} in
+    shared)
+        game_dir="${SHARED_DATA_DIR:-/mnt/vcod}/$game"
+        if [[ ! -d $game_dir/main ]]; then
+            echo "No game data in $game_dir: it needs a main/ folder." >&2
+            echo "Mount the shared game data folder at ${SHARED_DATA_DIR:-/mnt/vcod} for this server," >&2
+            echo "with one subfolder per game (cod, uo, cod2, cod4)." >&2
+            exit 1
+        fi
+        ;;
+    *)
+        game_dir=/home/container
+        # vcod looks for lower-case main/; uploads from Windows installs often use Main/.
+        if [[ ! -e main && -d Main ]]; then
+            ln -s Main main
+        fi
+        ;;
+esac
 
 case ${MASTER_LIST:-none} in
     none) ;;
@@ -69,10 +86,12 @@ if [[ -f server.cfg ]]; then
     done <server.cfg
 fi
 
+# fs_homepath goes ahead of the map: vcod reads it from the command line only.
 server_args=(
+    --set fs_homepath=/home/container
     "$map"
     "${flags[@]}"
-    --game-dir /home/container
+    --game-dir "$game_dir"
     --port "${SERVER_PORT:-28960}"
     --max-clients "${MAX_PLAYERS:-20}"
     --hostname "${SERVER_NAME:-vcod}"
